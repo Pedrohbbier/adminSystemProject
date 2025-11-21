@@ -9,7 +9,6 @@ import { useAuthStore } from './stores/auth'
 const authStore = useAuthStore()
 
 onMounted(() => {
-  // Initialize auth from localStorage
   authStore.initializeAuth()
 })
 </script>
