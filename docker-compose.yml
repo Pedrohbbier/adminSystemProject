@@ -1,0 +1,168 @@
+services:
+  # Backend - Laravel API
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: user-mgmt-backend
+    restart: unless-stopped
+    working_dir: /app
+    volumes:
+      - ./backend:/app
+      - ./backend/docker/php/local.ini:/usr/local/etc/php/conf.d/local.ini
+    ports:
+      - "8000:8000"
+    networks:
+      - user-mgmt-network
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    env_file:
+      - ./backend/.env
+    healthcheck:
+      test: ["CMD", "php", "artisan", "about"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+    command: >
+      sh -c "
+        set -e;
+        if [ ! -f /app/vendor/autoload.php ]; then
+          composer install --no-interaction --prefer-dist --optimize-autoloader;
+        fi;
+        php artisan serve --host=0.0.0.0 --port=8000
+      "
+
+  # Frontend - Vue 3 + TypeScript
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: user-mgmt-frontend
+    restart: unless-stopped
+    working_dir: /app
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    ports:
+      - "5173:5173"
+    networks:
+      - user-mgmt-network
+    depends_on:
+      backend:
+        condition: service_started
+    environment:
+      - ./frontend/.env
+    command: >
+      sh -c "
+        set -e;
+        echo 'Checking dependencies...';
+        if [ ! -d node_modules ] || [ ! -d node_modules/@quasar ]; then
+          echo 'Installing dependencies...';
+          npm install --legacy-peer-deps;
+        fi;
+        echo 'Clearing Vite cache...';
+        rm -rf node_modules/.vite-temp node_modules/.vite;
+        echo 'Starting dev server...';
+        npm run dev -- --host 0.0.0.0 --port 5173
+      "
+
+  # MySQL Database
+  mysql:
+    image: mysql:8.0
+    container_name: user-mgmt-mysql
+    restart: unless-stopped
+    ports:
+      - "3306:3306"
+    env_file:
+      - ./backend/.env
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./backend/docker/mysql/my.cnf:/etc/mysql/conf.d/my.cnf
+    networks:
+      - user-mgmt-network
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      timeout: 20s
+      retries: 10
+
+  # phpMyAdmin
+  phpmyadmin:
+    image: phpmyadmin/phpmyadmin:latest
+    container_name: user-mgmt-phpmyadmin
+    restart: unless-stopped
+    ports:
+      - "8081:80"
+    env_file:
+      - ./backend/.env
+    networks:
+      - user-mgmt-network
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  # Redis for caching and queues
+  redis:
+    image: redis:7-alpine
+    container_name: user-mgmt-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    networks:
+      - user-mgmt-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      timeout: 3s
+      retries: 5
+
+  # MailHog for email testing
+  mailhog:
+    image: mailhog/mailhog:latest
+    container_name: user-mgmt-mailhog
+    restart: unless-stopped
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+    networks:
+      - user-mgmt-network
+
+  # Queue Worker
+  queue-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: user-mgmt-queue
+    restart: unless-stopped
+    working_dir: /app
+    volumes:
+      - ./backend:/app
+    networks:
+      - user-mgmt-network
+    depends_on:
+      backend:
+        condition: service_healthy
+    env_file:
+      - ./backend/.env
+    command: >
+      sh -c "
+        set -e;
+        if [ ! -f /app/vendor/autoload.php ]; then
+          composer install --no-interaction --prefer-dist --optimize-autoloader;
+        fi;
+        php artisan queue:work --tries=3 --timeout=90
+      "
+
+networks:
+  user-mgmt-network:
+    driver: bridge
+
+volumes:
+  mysql-data:
+    driver: local
+  redis-data:
+    driver: local
