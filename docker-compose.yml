@@ -54,7 +54,7 @@ services:
     depends_on:
       backend:
         condition: service_started
-    environment:
+    env_file:
       - ./frontend/.env
     command: >
       sh -c "
